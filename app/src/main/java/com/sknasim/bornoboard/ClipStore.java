@@ -6,6 +6,7 @@ import java.util.*;
 /** Clipboard history: unpinned items are removed after 2 hours, pinned ones stay. */
 final class ClipStore {
     static final long LIFETIME_MS = 2L * 60 * 60 * 1000;
+    long lifetime = LIFETIME_MS;
     static final int MAX_UNPINNED = 50;
     static final int MAX_LENGTH = 20000;
 
@@ -30,7 +31,7 @@ final class ClipStore {
         }
     }
 
-    boolean purge(long now) { return items.removeIf(i -> !i.pinned && now - i.time >= LIFETIME_MS); }
+    boolean purge(long now) { return items.removeIf(i -> !i.pinned && now - i.time >= lifetime); }
 
     /** Pinned first, then newest first. */
     List<Item> list(long now) {

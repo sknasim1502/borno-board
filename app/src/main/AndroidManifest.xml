@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No INTERNET permission: typed text and clipboard cannot leave the phone. -->
+<!-- No INTERNET permission. Voice typing is handled by the phone's own speech service. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
     <application android:label="Borno Board" android:icon="@drawable/icon" android:allowBackup="false"
         android:theme="@android:style/Theme.DeviceDefault">
         <activity android:name=".SetupActivity" android:exported="true">
@@ -9,6 +14,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".PermissionActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name=".BornoIme" android:exported="true"
             android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter>

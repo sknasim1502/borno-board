@@ -3,6 +3,15 @@ package com.sknasim.bornoboard;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.media.AudioManager;
+import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -39,6 +48,11 @@ public class BornoIme extends InputMethodService {
 
     private boolean bangla, symbols, shift, capsLock, clipPanel, plainField, passwordField;
     private long lastShiftTap;
+    private Settings settings;
+
+    private SpeechRecognizer recognizer;
+    private boolean voicePanel, listening, voiceBangla;
+    private String voiceStatus = "";
 
     private final ClipboardManager.OnPrimaryClipChangedListener clipListener = this::captureClip;
 
@@ -57,6 +71,7 @@ public class BornoIme extends InputMethodService {
     }
 
     @Override public void onDestroy() {
+        stopVoice();
         clipboard.removePrimaryClipChangedListener(clipListener);
         super.onDestroy();
     }
@@ -96,7 +111,14 @@ public class BornoIme extends InputMethodService {
         super.onStartInputView(info, restarting);
         captureClip();
         clipPanel = false;
+        stopVoice();
+        voicePanel = false;
         render();
+    }
+
+    @Override public void onFinishInputView(boolean finishingInput) {
+        stopVoice();
+        super.onFinishInputView(finishingInput);
     }
 
     @Override public void onFinishInput() {
@@ -196,20 +218,29 @@ public class BornoIme extends InputMethodService {
     private void render() {
         if (root == null) return;
         root.removeAllViews();
-        LinearLayout top = row(40);
-        top.addView(key(clipPanel ? "⌨ কিবোর্ড" : "📋 ক্লিপবোর্ড", 1, v -> {
+        settings = new Settings(prefs);
+        clips.lifetime = settings.clipHours * 60L * 60 * 1000;
+        root.setBackgroundColor(settings.background());
+        LinearLayout top = row(42);
+        top.addView(key(clipPanel ? "⌨" : "📋", 1, v -> {
+            stopVoice();
+            voicePanel = false;
             finishWord();
             clipPanel = !clipPanel;
             render();
         }));
-        TextView mode = key(composingBangla() ? "অভ্র" : "English", 1, v -> switchLanguage());
-        top.addView(mode);
+        top.addView(key(composingBangla() ? "অভ্র" : "English", 2, v -> switchLanguage()));
+        top.addView(key(voicePanel ? "⌨" : "🎤", 2, v -> toggleVoice()));
+        top.addView(key("⚙", 1, v -> open(SetupActivity.class)));
         root.addView(top);
-        if (clipPanel) renderClips();
+        if (voicePanel) renderVoice();
+        else if (clipPanel) renderClips();
         else renderKeys();
     }
 
     private void switchLanguage() {
+        stopVoice();
+        voicePanel = false;
         finishWord();
         bangla = !bangla;
         prefs.edit().putBoolean("bangla", bangla).apply();
@@ -218,8 +249,16 @@ public class BornoIme extends InputMethodService {
 
     private void renderKeys() {
         String[] rows = symbols ? SYMBOLS : LETTERS;
+        if (settings.numberRow && !symbols) {
+            LinearLayout numbers = row(settings.keyHeight - 8);
+            for (char c : "1234567890".toCharArray()) {
+                String n = String.valueOf(c);
+                numbers.addView(key(composingBangla() ? String.valueOf((char) ('\u09E6' + c - '0')) : n, 1, v -> type(n)));
+            }
+            root.addView(numbers);
+        }
         for (int r = 0; r < rows.length; r++) {
-            LinearLayout line = row(50);
+            LinearLayout line = row(settings.keyHeight);
             if (r == 1 && !symbols) line.addView(gap(0.5f));
             if (r == 2 && !symbols) {
                 line.addView(key(capsLock ? "⇪" : shift ? "⬆" : "⇧", 1.5f, v -> tapShift()));
@@ -232,7 +271,7 @@ public class BornoIme extends InputMethodService {
             if (r == 2) line.addView(deleteKey(1.5f));
             root.addView(line);
         }
-        LinearLayout bottom = row(50);
+        LinearLayout bottom = row(settings.keyHeight);
         bottom.addView(key(symbols ? "ABC" : "?123", 1.5f, v -> { symbols = !symbols; render(); }));
         TextView globe = key("🌐", 1.2f, v -> switchLanguage());
         globe.setOnLongClickListener(v -> {
@@ -321,21 +360,26 @@ public class BornoIme extends InputMethodService {
     private TextView key(String label, float weight, View.OnClickListener click) {
         TextView t = new TextView(this);
         t.setText(label);
-        t.setTextColor(Color.WHITE);
+        t.setTextColor(settings.text());
         t.setTextSize(label.length() > 1 ? 15 : 21);
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(2), 0, dp(2), 0);
         GradientDrawable normal = new GradientDrawable();
-        normal.setColor(Color.parseColor("#353B45"));
+        normal.setColor(settings.keyColor());
         normal.setCornerRadius(dp(6));
         GradientDrawable pressed = new GradientDrawable();
-        pressed.setColor(Color.parseColor("#5B6575"));
+        pressed.setColor(settings.pressedColor());
         pressed.setCornerRadius(dp(6));
         android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_pressed}, pressed);
         bg.addState(new int[]{}, normal);
         t.setBackground(bg);
-        t.setOnClickListener(click);
+        if (click != null) {
+            t.setOnClickListener(v -> {
+                feedback();
+                click.onClick(v);
+            });
+        }
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, weight);
         p.setMargins(dp(2), dp(3), dp(2), dp(3));
         t.setLayoutParams(p);
@@ -355,6 +399,7 @@ public class BornoIme extends InputMethodService {
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_DOWN) {
                 v.setPressed(true);
+                feedback();
                 backspace();
                 handler.postDelayed(repeat, 400);
             } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
@@ -368,6 +413,177 @@ public class BornoIme extends InputMethodService {
             @Override public void onViewDetachedFromWindow(View v) { handler.removeCallbacks(repeat); }
         });
         return t;
+    }
+
+    private void feedback() {
+        if (settings.vibrate) {
+            Vibrator vib = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+            if (vib != null) vib.vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE));
+        }
+        if (settings.sound) {
+            ((AudioManager) getSystemService(AUDIO_SERVICE)).playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.5f);
+        }
+    }
+
+    private void open(Class<?> screen) {
+        requestHideSelf(0);
+        startActivity(new Intent(this, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    // ---- voice typing ----
+
+    private void toggleVoice() {
+        if (voicePanel) {
+            stopVoice();
+            voicePanel = false;
+            render();
+            return;
+        }
+        if (passwordField) return;
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            open(PermissionActivity.class);
+            return;
+        }
+        finishWord();
+        voicePanel = true;
+        clipPanel = false;
+        voiceBangla = bangla;
+        startVoice();
+    }
+
+    private void renderVoice() {
+        LinearLayout languages = row(48);
+        languages.addView(key(voiceBangla ? "✓ বাংলা" : "বাংলা", 1, v -> pickVoiceLanguage(true)));
+        languages.addView(key(voiceBangla ? "English" : "✓ English", 1, v -> pickVoiceLanguage(false)));
+        root.addView(languages);
+        TextView mic = key((listening ? "⏹  " : "🎤  ") + voiceStatus, 1, v -> {
+            if (listening) {
+                stopVoice();
+                voiceStatus = "আবার বলতে চাপুন";
+                render();
+            } else {
+                startVoice();
+            }
+        });
+        mic.setTextSize(18);
+        LinearLayout big = row(110);
+        big.addView(mic);
+        root.addView(big);
+        LinearLayout bottom = row(48);
+        bottom.addView(key(",", 1, v -> voiceKey(",")));
+        bottom.addView(key("space", 3, v -> voiceKey(" ")));
+        bottom.addView(key(voiceBangla ? "।" : ".", 1, v -> voiceKey(voiceBangla ? "।" : ".")));
+        bottom.addView(deleteKey(1.5f));
+        bottom.addView(key("⏎", 1.5f, v -> {
+            stopVoice();
+            enter();
+            render();
+        }));
+        root.addView(bottom);
+    }
+
+    private void voiceKey(String text) {
+        boolean wasListening = listening;
+        stopVoice();
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null) ic.commitText(text, 1);
+        if (wasListening) startVoice();
+    }
+
+    private void pickVoiceLanguage(boolean banglaVoice) {
+        stopVoice();
+        voiceBangla = banglaVoice;
+        startVoice();
+    }
+
+    private void startVoice() {
+        stopVoice();
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            voiceStatus = "এই ফোনে ভয়েস সার্ভিস নেই (Google app চালু করুন)";
+            render();
+            return;
+        }
+        final SpeechRecognizer current = SpeechRecognizer.createSpeechRecognizer(this);
+        recognizer = current;
+        current.setRecognitionListener(new RecognitionListener() {
+            // Results that arrive after stopping belong to an old session and are ignored.
+            private boolean old() { return recognizer != current; }
+
+            @Override public void onPartialResults(Bundle results) {
+                String text = firstResult(results);
+                InputConnection ic = getCurrentInputConnection();
+                if (!old() && ic != null && text.length() > 0) ic.setComposingText(text, 1);
+            }
+
+            @Override public void onResults(Bundle results) {
+                if (old()) return;
+                String text = firstResult(results);
+                InputConnection ic = getCurrentInputConnection();
+                if (ic != null && text.length() > 0) ic.commitText(text + " ", 1);
+                // Keep listening until the person taps stop or stays silent.
+                if (text.length() > 0) startVoice();
+                else endWith("আবার বলতে চাপুন");
+            }
+
+            @Override public void onError(int error) {
+                if (!old()) endWith(errorText(error));
+            }
+
+            private void endWith(String message) {
+                stopVoice();
+                voiceStatus = message;
+                render();
+            }
+
+            @Override public void onReadyForSpeech(Bundle params) { }
+            @Override public void onBeginningOfSpeech() { }
+            @Override public void onRmsChanged(float rms) { }
+            @Override public void onBufferReceived(byte[] buffer) { }
+            @Override public void onEndOfSpeech() { }
+            @Override public void onEvent(int type, Bundle params) { }
+        });
+        String language = voiceBangla ? "bn-BD" : "en-US";
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        listening = true;
+        voiceStatus = "শুনছি… বলুন";
+        current.startListening(intent);
+        render();
+    }
+
+    private void stopVoice() {
+        listening = false;
+        if (recognizer == null) return;
+        SpeechRecognizer r = recognizer;
+        recognizer = null;
+        r.destroy();
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null) ic.finishComposingText();
+    }
+
+    private static String firstResult(Bundle results) {
+        java.util.ArrayList<String> list = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        return list == null || list.isEmpty() ? "" : list.get(0);
+    }
+
+    private static String errorText(int error) {
+        switch (error) {
+            case SpeechRecognizer.ERROR_NETWORK:
+            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+                return "ইন্টারনেট চালু করে আবার চাপুন";
+            case SpeechRecognizer.ERROR_NO_MATCH:
+            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+                return "শুনতে পাইনি, আবার চাপুন";
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+                return "মাইক পারমিশন নেই (Google app এও মাইক অন করুন)";
+            case 12:
+            case 13:
+                return "এই ভাষার ভয়েস ফোনে নেই";
+            default:
+                return "সমস্যা হয়েছে (" + error + "), আবার চাপুন";
+        }
     }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
