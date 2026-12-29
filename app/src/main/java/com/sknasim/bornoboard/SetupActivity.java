@@ -62,6 +62,8 @@ public class SetupActivity extends Activity {
         toggle(box, prefs, "টাইপিং সাউন্ড", "sound", now.sound);
         toggle(box, prefs, "উপরে সংখ্যার সারি", "numberRow", now.numberRow);
 
+        toggle(box, prefs, "গোল হাতের লেখার ফন্ট", "roundFont", now.roundFont);
+
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.addView(box);

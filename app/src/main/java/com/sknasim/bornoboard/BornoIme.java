@@ -14,7 +14,10 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
 import android.os.Looper;
@@ -38,6 +41,15 @@ public class BornoIme extends InputMethodService {
     private static final String[] LETTERS = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
     private static final String[] SYMBOLS = {"1234567890", "@#$_&-+()/", "*\"':;!?^`"};
 
+    private static final int KEYS = 0, CLIPS = 1, VOICE = 2, EMOJI = 3, EDIT = 4;
+    private static final String[][] HINTS = {
+            {"৳", "%", "_", ";", "<", ">", "+", "=", "[", "]"},
+            {"@", "#", "&", "*", "-", "!", "?", "(", ")"},
+            {"\"", null, null, null, "'", ":", "/"},
+    };
+    private static final String EMOJIS = "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 😉 😍 🥰 😘 😋 😜 🤪 🤗 🤔 🤫 😐 😏 😒 🙄 😬 😌 😔 😪 😴 😷 🤒 "
+            + "🥵 🥶 😵 🤯 🥳 😎 🤓 😕 😟 😮 😲 🥺 😢 😭 😱 😓 😤 😡 🤬 💀 👍 👎 👌 🤞 👏 🙌 🤲 🙏 💪 👋 🤝 ❤️ "
+            + "🧡 💛 💚 💙 💜 🖤 💔 💕 💯 🔥 ✨ 🎉 🎂 🎁 🌹 🌸 ⭐ 🌙 ☀️ 🌧️ ☕ 🍚 🍛 🍗 🍰 🍎 ⚽ 🏏 🚗 🏠 📱 ✅";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final StringBuilder buffer = new StringBuilder();
     private final ClipStore clips = new ClipStore();
@@ -46,12 +58,13 @@ public class BornoIme extends InputMethodService {
     private ClipboardManager clipboard;
     private LinearLayout root;
 
-    private boolean bangla, symbols, shift, capsLock, clipPanel, plainField, passwordField;
+    private boolean bangla, symbols, shift, capsLock, plainField, passwordField;
+    private int panel = KEYS;
     private long lastShiftTap;
     private Settings settings;
 
     private SpeechRecognizer recognizer;
-    private boolean voicePanel, listening, voiceBangla;
+    private boolean listening, voiceBangla;
     private String voiceStatus = "";
 
     private final ClipboardManager.OnPrimaryClipChangedListener clipListener = this::captureClip;
@@ -110,9 +123,8 @@ public class BornoIme extends InputMethodService {
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         captureClip();
-        clipPanel = false;
         stopVoice();
-        voicePanel = false;
+        panel = KEYS;
         render();
     }
 
@@ -208,7 +220,7 @@ public class BornoIme extends InputMethodService {
         if (sensitive || passwordField || text == null) return;
         clips.add(text.toString(), stamp);
         saveClips();
-        if (clipPanel) render();
+        if (panel == CLIPS) render();
     }
 
     private void saveClips() { prefs.edit().putString("clips", clips.save()).apply(); }
@@ -220,28 +232,46 @@ public class BornoIme extends InputMethodService {
         root.removeAllViews();
         settings = new Settings(prefs);
         clips.lifetime = settings.clipHours * 60L * 60 * 1000;
-        root.setBackgroundColor(settings.background());
-        LinearLayout top = row(42);
-        top.addView(key(clipPanel ? "⌨" : "📋", 1, v -> {
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{settings.background(), settings.backgroundBottom()}));
+
+        LinearLayout top = row(44);
+        top.addView(tool(R.drawable.ic_swap, "ভাষা বদলান", v -> switchLanguage()));
+        top.addView(tool(R.drawable.ic_emoji, "ইমোজি", v -> show(EMOJI)));
+        top.addView(tool(R.drawable.ic_clipboard, "ক্লিপবোর্ড", v -> show(CLIPS)));
+        top.addView(tool(R.drawable.ic_cursor, "লেখা এডিট", v -> show(EDIT)));
+        KeyView numbers = tool(0, "সংখ্যা", v -> {
+            symbols = !symbols;
+            panel = KEYS;
             stopVoice();
-            voicePanel = false;
-            finishWord();
-            clipPanel = !clipPanel;
             render();
-        }));
-        top.addView(key(composingBangla() ? "অভ্র" : "English", 2, v -> switchLanguage()));
-        top.addView(key(voicePanel ? "⌨" : "🎤", 2, v -> toggleVoice()));
-        top.addView(key("⚙", 1, v -> open(SetupActivity.class)));
+        });
+        numbers.setText("123");
+        numbers.setTextSize(15);
+        top.addView(numbers);
+        top.addView(tool(R.drawable.ic_settings, "সেটিংস", v -> open(SetupActivity.class)));
+        top.addView(tool(R.drawable.ic_mic, "ভয়েস টাইপিং", v -> toggleVoice()));
         root.addView(top);
-        if (voicePanel) renderVoice();
-        else if (clipPanel) renderClips();
+
+        if (panel == VOICE) renderVoice();
+        else if (panel == CLIPS) renderClips();
+        else if (panel == EMOJI) renderEmoji();
+        else if (panel == EDIT) renderEdit();
         else renderKeys();
+    }
+
+    /** Opens a panel, or goes back to the keys if it is already open. */
+    private void show(int wanted) {
+        stopVoice();
+        finishWord();
+        panel = panel == wanted ? KEYS : wanted;
+        render();
     }
 
     private void switchLanguage() {
         stopVoice();
-        voicePanel = false;
         finishWord();
+        panel = KEYS;
         bangla = !bangla;
         prefs.edit().putBoolean("bangla", bangla).apply();
         render();
@@ -250,40 +280,102 @@ public class BornoIme extends InputMethodService {
     private void renderKeys() {
         String[] rows = symbols ? SYMBOLS : LETTERS;
         if (settings.numberRow && !symbols) {
-            LinearLayout numbers = row(settings.keyHeight - 8);
+            LinearLayout line = row(Math.round(settings.keyHeight * 0.75f));
             for (char c : "1234567890".toCharArray()) {
-                String n = String.valueOf(c);
-                numbers.addView(key(composingBangla() ? String.valueOf((char) ('\u09E6' + c - '0')) : n, 1, v -> type(n)));
+                String latin = String.valueOf(c);
+                String bn = String.valueOf((char) ('\u09E6' + c - '0'));
+                String main = composingBangla() ? bn : latin;
+                String other = composingBangla() ? latin : bn;
+                KeyView k = key(main, 1, v -> type(latin));
+                hint(k, other);
+                line.addView(k);
             }
-            root.addView(numbers);
+            root.addView(line);
         }
         for (int r = 0; r < rows.length; r++) {
             LinearLayout line = row(settings.keyHeight);
             if (r == 1 && !symbols) line.addView(gap(0.5f));
             if (r == 2 && !symbols) {
-                line.addView(key(capsLock ? "⇪" : shift ? "⬆" : "⇧", 1.5f, v -> tapShift()));
+                int arrow = capsLock ? R.drawable.ic_caps : shift ? R.drawable.ic_shift_on : R.drawable.ic_shift;
+                line.addView(functionKey(arrow, "shift", 1.5f, v -> tapShift()));
             }
-            for (char c : rows[r].toCharArray()) {
-                String s = String.valueOf(shift && !symbols ? Character.toUpperCase(c) : c);
-                line.addView(key(s, 1, v -> type(s)));
+            for (int i = 0; i < rows[r].length(); i++) {
+                char c = rows[r].charAt(i);
+                // Capitals are only printed on the keys; what is typed follows shift.
+                String typed = String.valueOf(shift && !symbols ? Character.toUpperCase(c) : c);
+                String label = symbols ? typed : String.valueOf(Character.toUpperCase(c));
+                if (!symbols && composingBangla() && !shift) label = typed;
+                KeyView k = key(label, 1, v -> type(typed));
+                if (!symbols && HINTS[r][i] != null) hint(k, HINTS[r][i]);
+                line.addView(k);
             }
             if (r == 1 && !symbols) line.addView(gap(0.5f));
             if (r == 2) line.addView(deleteKey(1.5f));
             root.addView(line);
         }
         LinearLayout bottom = row(settings.keyHeight);
-        bottom.addView(key(symbols ? "ABC" : "?123", 1.5f, v -> { symbols = !symbols; render(); }));
-        TextView globe = key("🌐", 1.2f, v -> switchLanguage());
-        globe.setOnLongClickListener(v -> {
+        KeyView page = key(symbols ? "ABC" : "?123", 1.6f, v -> { symbols = !symbols; render(); });
+        paint(page, settings.functionColor());
+        bottom.addView(page);
+        KeyView emoji = functionKey(R.drawable.ic_emoji, "ইমোজি", 1, v -> show(EMOJI));
+        emoji.setOnLongClickListener(v -> {
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
             return true;
         });
-        bottom.addView(globe);
-        bottom.addView(key(",", 1, v -> type(",")));
-        bottom.addView(key(composingBangla() ? "বাংলা" : "space", 4, v -> space()));
-        bottom.addView(key(".", 1, v -> type(".")));
-        bottom.addView(key("⏎", 1.5f, v -> enter()));
+        bottom.addView(emoji);
+        KeyView comma = key(",", 1, v -> type(","));
+        paint(comma, settings.functionColor());
+        bottom.addView(comma);
+        bottom.addView(spaceKey(4.6f));
+        KeyView dot = key(".", 1, v -> type("."));
+        paint(dot, settings.functionColor());
+        bottom.addView(dot);
+        bottom.addView(functionKey(R.drawable.ic_enter, "enter", 1.6f, v -> enter()));
         root.addView(bottom);
+    }
+
+    /** Holding a key types the small symbol in its corner, exactly as shown. */
+    private void hint(KeyView k, String symbol) {
+        k.hint = symbol;
+        k.setOnLongClickListener(v -> {
+            feedback();
+            insert(symbol);
+            return true;
+        });
+    }
+
+    private void insert(String text) {
+        finishWord();
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null) ic.commitText(text, 1);
+    }
+
+    /** Tap for a space, slide left or right to change the language. */
+    private KeyView spaceKey(float weight) {
+        KeyView k = key("◀    " + (composingBangla() ? "বাংলা" : "English") + "    ▶", weight, null);
+        k.setTextSize(16);
+        float[] downX = new float[1];
+        k.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX[0] = e.getX();
+                    v.setPressed(true);
+                    feedback();
+                    break;
+                case MotionEvent.ACTION_UP:
+                    v.setPressed(false);
+                    if (Math.abs(e.getX() - downX[0]) > dp(40)) switchLanguage();
+                    else space();
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    v.setPressed(false);
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        });
+        return k;
     }
 
     private void tapShift() {
@@ -297,6 +389,71 @@ public class BornoIme extends InputMethodService {
         }
         lastShiftTap = now;
         render();
+    }
+
+    private void renderEmoji() {
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        String[] all = EMOJIS.split(" ");
+        LinearLayout line = null;
+        for (int i = 0; i < all.length; i++) {
+            if (i % 8 == 0) {
+                line = row(48);
+                list.addView(line);
+            }
+            String e = all[i];
+            KeyView k = key(e, 1, v -> insert(e));
+            k.setBackground(null);
+            k.setTextSize(24);
+            line.addView(k);
+        }
+        for (int i = all.length % 8; i != 0 && i < 8; i++) line.addView(gap(1));
+        addScrolling(list);
+        LinearLayout bottom = row(settings.keyHeight);
+        bottom.addView(key("ABC", 1.5f, v -> show(EMOJI)));
+        bottom.addView(spaceKey(4));
+        bottom.addView(deleteKey(1.5f));
+        root.addView(bottom);
+    }
+
+    private void renderEdit() {
+        LinearLayout actions = row(settings.keyHeight);
+        actions.addView(key("সব সিলেক্ট", 1, v -> menu(android.R.id.selectAll)));
+        actions.addView(key("কপি", 1, v -> menu(android.R.id.copy)));
+        actions.addView(key("কাট", 1, v -> menu(android.R.id.cut)));
+        actions.addView(key("পেস্ট", 1, v -> menu(android.R.id.paste)));
+        root.addView(actions);
+        LinearLayout up = row(settings.keyHeight);
+        up.addView(gap(1));
+        up.addView(key("▲", 1, v -> move(KeyEvent.KEYCODE_DPAD_UP)));
+        up.addView(gap(1));
+        root.addView(up);
+        LinearLayout sides = row(settings.keyHeight);
+        sides.addView(key("◀", 1, v -> move(KeyEvent.KEYCODE_DPAD_LEFT)));
+        sides.addView(key("▼", 1, v -> move(KeyEvent.KEYCODE_DPAD_DOWN)));
+        sides.addView(key("▶", 1, v -> move(KeyEvent.KEYCODE_DPAD_RIGHT)));
+        root.addView(sides);
+        LinearLayout bottom = row(settings.keyHeight);
+        bottom.addView(key("ABC", 2, v -> show(EDIT)));
+        bottom.addView(deleteKey(1));
+        root.addView(bottom);
+    }
+
+    private void menu(int action) {
+        finishWord();
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null) ic.performContextMenuAction(action);
+    }
+
+    private void move(int keyCode) {
+        finishWord();
+        sendDownUpKeyEvents(keyCode);
+    }
+
+    private void addScrolling(LinearLayout list) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, dp(settings.keyHeight * 3)));
     }
 
     private void renderClips() {
@@ -331,9 +488,7 @@ public class BornoIme extends InputMethodService {
             }));
             list.addView(line);
         }
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(list);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, dp(156)));
+        addScrolling(list);
         LinearLayout bottom = row(44);
         bottom.addView(key("পিন ছাড়া সব মুছুন", 3, v -> {
             clips.clearUnpinned();
@@ -357,23 +512,15 @@ public class BornoIme extends InputMethodService {
         return v;
     }
 
-    private TextView key(String label, float weight, View.OnClickListener click) {
-        TextView t = new TextView(this);
+    private KeyView key(String label, float weight, View.OnClickListener click) {
+        KeyView t = new KeyView(this);
         t.setText(label);
         t.setTextColor(settings.text());
-        t.setTextSize(label.length() > 1 ? 15 : 21);
+        t.setTextSize(label.length() > 1 ? 16 : 23);
+        if (settings.roundFont) t.setTypeface(Typeface.create("casual", Typeface.NORMAL));
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(2), 0, dp(2), 0);
-        GradientDrawable normal = new GradientDrawable();
-        normal.setColor(settings.keyColor());
-        normal.setCornerRadius(dp(6));
-        GradientDrawable pressed = new GradientDrawable();
-        pressed.setColor(settings.pressedColor());
-        pressed.setCornerRadius(dp(6));
-        android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_pressed}, pressed);
-        bg.addState(new int[]{}, normal);
-        t.setBackground(bg);
+        paint(t, settings.keyColor());
         if (click != null) {
             t.setOnClickListener(v -> {
                 feedback();
@@ -381,14 +528,51 @@ public class BornoIme extends InputMethodService {
             });
         }
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, weight);
-        p.setMargins(dp(2), dp(3), dp(2), dp(3));
+        p.setMargins(dp(3), dp(3), dp(3), dp(2));
         t.setLayoutParams(p);
         return t;
     }
 
+    /** Rounded key with a thin shadow along its lower edge. */
+    private void paint(View key, int color) {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, shape(settings.pressedColor()));
+        states.addState(new int[]{}, shape(color));
+        key.setBackground(states);
+    }
+
+    private LayerDrawable shape(int color) {
+        GradientDrawable shadow = new GradientDrawable();
+        shadow.setColor(0x66000000);
+        shadow.setCornerRadius(dp(5));
+        GradientDrawable face = new GradientDrawable();
+        face.setColor(color);
+        face.setCornerRadius(dp(5));
+        LayerDrawable layers = new LayerDrawable(new android.graphics.drawable.Drawable[]{shadow, face});
+        layers.setLayerInset(1, 0, 0, 0, dp(2));
+        return layers;
+    }
+
+    private KeyView functionKey(int image, String name, float weight, View.OnClickListener click) {
+        KeyView k = key("", weight, click);
+        k.icon = getDrawable(image).mutate();
+        k.setContentDescription(name);
+        paint(k, settings.functionColor());
+        return k;
+    }
+
+    /** A toolbar button: an icon with no key behind it. */
+    private KeyView tool(int image, String name, View.OnClickListener click) {
+        KeyView k = key("", 1, click);
+        if (image != 0) k.icon = getDrawable(image).mutate();
+        k.setContentDescription(name);
+        k.setBackground(null);
+        return k;
+    }
+
     /** Deletes once on touch, then repeats while held. */
-    private TextView deleteKey(float weight) {
-        TextView t = key("⌫", weight, null);
+    private KeyView deleteKey(float weight) {
+        KeyView t = functionKey(R.drawable.ic_delete, "delete", weight, null);
         Runnable repeat = new Runnable() {
             @Override public void run() {
                 backspace();
@@ -433,9 +617,9 @@ public class BornoIme extends InputMethodService {
     // ---- voice typing ----
 
     private void toggleVoice() {
-        if (voicePanel) {
+        if (panel == VOICE) {
             stopVoice();
-            voicePanel = false;
+            panel = KEYS;
             render();
             return;
         }
@@ -445,8 +629,7 @@ public class BornoIme extends InputMethodService {
             return;
         }
         finishWord();
-        voicePanel = true;
-        clipPanel = false;
+        panel = VOICE;
         voiceBangla = bangla;
         startVoice();
     }
