@@ -50,6 +50,11 @@ public class SetupActivity extends Activity {
         mic.setOnClickListener(v -> startActivity(new Intent(this, PermissionActivity.class)));
         box.addView(mic, 3);
 
+        Button update = new Button(this);
+        update.setText("অ্যাপ আপডেট করুন");
+        update.setOnClickListener(v -> startActivity(new Intent(this, UpdateActivity.class)));
+        box.addView(update, 4);
+
         SharedPreferences prefs = getSharedPreferences("borno", MODE_PRIVATE);
         com.sknasim.bornoboard.Settings now = new com.sknasim.bornoboard.Settings(prefs);
         heading(box, "সেটিংস");

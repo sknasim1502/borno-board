@@ -7,8 +7,23 @@ android {
         applicationId "com.sknasim.bornoboard"
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName "0.3"
+        // Each CI build gets a higher number, which the app compares with the latest release.
+        def build = (System.getenv("GITHUB_RUN_NUMBER") ?: "0") as int
+        versionCode 100 + build
+        versionName "0.4." + build
+    }
+    // The permanent key comes from a GitHub secret and is never stored in the repository.
+    def keystore = System.getenv("KEYSTORE_FILE")
+    if (keystore) {
+        signingConfigs {
+            release {
+                storeFile file(keystore)
+                storePassword "bornoboard"
+                keyAlias "borno"
+                keyPassword "bornoboard"
+            }
+        }
+        buildTypes { debug { signingConfig signingConfigs.release } }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

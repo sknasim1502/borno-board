@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No INTERNET permission. Voice typing is handled by the phone's own speech service. -->
+<!-- INTERNET is only for the update screen. Voice typing is handled by the phone's own speech service. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
     </queries>
@@ -16,6 +18,7 @@
         </activity>
         <activity android:name=".PermissionActivity" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity android:name=".UpdateActivity" android:exported="false" android:launchMode="singleTop" />
         <service android:name=".BornoIme" android:exported="true"
             android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter>
